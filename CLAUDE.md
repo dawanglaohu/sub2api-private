@@ -12,13 +12,13 @@
 - 分支:`main` = 上游镜像(仅参考);**`custom` = 二开主分支(默认分支,一切开发在此)**
 - 上游 v* tags 需手工同步进私有仓库(**CI 自动合并不推 tag**,R17 实证;每次本地合并时补推,先 tag 后分支)
 
-## 当前状态(2026-10-26)
+## 当前状态(2026-12-18)
 
-- **生产镜像:`ghcr.io/dawanglaohu/sub2api:custom-9b37bc4c`,自报版本 0.2.18**(= 上游 v0.2.18 + 全部二开 + Claude 5.5 thinking 整流含 disabled,**无任何 Grok PR 私货**)
-- **#4043 已退役**(R9):上游 v0.1.155 用 #4094/#4188 系列重新实现了 billing 配额探测(QueryQuota 混合探测+rolling 24h 免费额度+本地账期统计),我们的 4043 保留全部换成上游原版。custom 相对上游 tag 的差异从此= 二开清单 + setting_handler_update.go(ext:),硬校验口径见 R8(R13 51 → R14 57 → R15 70 → **R23 70 个非 docs 文件**;docs/知识库另计)。三个禁用 workflow 的旧 Go 版本钉已对齐上游,不再计入净差异
+- **生产镜像:`ghcr.io/dawanglaohu/sub2api:custom-ee56f466`,自报版本 0.2.30**(= 上游 v0.2.30 + 全部二开 + Claude 5.5 及 Fable/Mythos 5.2 thinking 自动整流含 enabled/disabled,**无任何 Grok PR 私货**)
+- **#4043 已退役**(R9):上游 v0.1.155 用 #4094/#4188 系列重新实现了 billing 配额探测(QueryQuota 混合探测+rolling 24h 免费额度+本地账期统计),我们的 4043 保留全部换成上游原版。custom 相对上游 tag 的差异从此= 二开清单 + setting_handler_update.go(ext:),硬校验口径见 R8(R13 51 → R14 57 → R15 70 → R23 70 → **R24 81 个非 docs 文件**,含 Claude 5.5/5.2 thinking 整流 11 个后端网关与测试文件;docs/知识库另计)。三个禁用 workflow 的旧 Go 版本钉已对齐上游,不再计入净差异
 - ⚠️ **R15 起二开碰了上游功能代码**(监控页 V2:2 个后端文件 + ChannelStatusV2View 整页重写)。
   上游合并时**不能再无脑「二开清单取 ours」**,先读「监控页 V2 合并策略」那一节
-- 回滚位:`custom-3b684c1a`(v0.2.18 + enabled→adaptive,不含 disabled 整流,见 `/opt/sub2api-tool/previous-image`)。本次没有新迁移。再往前回到 `custom-db941888`(v0.2.16)前,仍须由新版收敛 pending/refunding,避免 deductionHeld 被旧版忽略
+- 回滚位:`custom-9b37bc4c`(v0.2.18 + Claude 5.5 thinking 整流,见 `/opt/sub2api-tool/previous-image`)。v0.2.18→v0.2.30 新增 9 份增量 SQL(`243_ollama_cloud...`、`247`~`252`,新表/默认新列/CONCURRENTLY 索引/rollup 触发器更新);回滚前须核对新增表(`scoped_admin_api_keys`、`mcp_oauth_*`)与分组 rollup 状态,必要时评估停机按备份恢复
 - DB 备份:每次 switch 前跑 `bash /root/sub2api-deploy/backup.sh` → /root/sub2api-backups(服务器实际保留 24 小时)
 - 管理台设置(存 DB,更新永不丢):site_name=聚蚁、site_logo=/logo.svg、site_subtitle=品牌句、
   custom_menu_items=[兑换码购买 → `ext:https://pay.ldxp.cn/shop/NG0GBH88`]、home_content=空(走聚蚁落地页)
@@ -82,13 +82,15 @@ R15 起我们改了 `channel_monitor_v2.go` 的**业务逻辑**,并重写了 `Ch
 
 完整设计与代码位置见 `docs/聚蚁-sub2api-开发文档/图谱/任务/M8-T1.md`。
 
-## Anthropic 5.5 thinking 整流
+## Anthropic 5.5 / 5.2 thinking 整流
 
-`gateway_request.go` 的 `validateClaude55Request` 在 5.5 校验 switch 之前整流 thinking，再把新 body 写回 `ParsedRequest`：`enabled`→`adaptive` 并删除 `budget_tokens`；opus 的 `disabled`→`adaptive`；sonnet 的 `disabled`→`between_tools`（effort 为 xhigh/max 时改 `adaptive`）；haiku 的 `disabled` 在 high 及以下合法，不改。这是网关本地兼容老客户端，不是上游返回的 400。`responses_to_anthropic_request.go` 里 Opus 5.5 与 Sonnet/Haiku 的常规 effort 一样使用 adaptive。下次合上游时这些文件不能整文件取 theirs，改写段要贴回去。代码位置见 `图谱/任务/M5-T2.md`。
+`gateway_request.go` 的 `validateClaude55Request` 在 5.5/5.2 校验 switch 之前整流 thinking，再把新 body 写回 `ParsedRequest`：`enabled`→`adaptive` 并删除 `budget_tokens`；opus 5.5 与 Fable/Mythos 5.2 的 `disabled`→`adaptive`；sonnet 5.5 的 `disabled`→`between_tools`（effort 为 xhigh/max 时改 `adaptive`）；haiku 5.5 的 `disabled` 在 high 及以下合法，不改。这是网关本地兼容老客户端（上游 v0.2.30 新增的 `claude55_thinking.go` 仅覆盖 composite 路由改写与 Bedrock，未覆盖直连 `/v1/messages`）。`responses_to_anthropic_request.go` 里 Opus 5.5 / Fable/Mythos 5.2 与 Sonnet/Haiku 的常规 effort 一样使用 adaptive。下次合上游时这些文件不能整文件取 theirs，改写段与 `claude_52_pricing_test.go` 的双返回值断言要贴回去。代码位置见 `图谱/任务/M5-T2.md`。
 
 2026-10-24 17:42 UTC 已上线 `custom-3b684c1a`（GitHub run `40116616362`，摘要 `sha256:44cd3bb1d1fc759b49cf7b3e9b5bc51e5583eecd21d277e647a1566c7b994307`）。切换前备份 `/root/sub2api-backups/sub2api-20261024-173925.sql.gz`，300150712 bytes，SHA-256 `c275d11bbf4c0e7c3723f991b40f80092711a604b9b1a9585af2346d9b3aceda`。当时没有在途退款。回滚位当时是 `custom-9b007359`。
 
 2026-10-26 08:32 UTC 已上线 `custom-9b37bc4c`（GitHub run `40292062706`，摘要 `sha256:dacb888dda2fd5163812751bc31eedf947cf79306ea6dace17a7b26041c95690`），补上 opus/sonnet 的 `disabled` 整流。切换前备份 `/root/sub2api-backups/sub2api-20261026-083018.sql.gz`，300621840 bytes，SHA-256 `4228c92b51ab8382afb40818975d5fc69e2ae7fb9c859370242df98f4bee616f`。当时没有在途退款。回滚位 `custom-3b684c1a`。
+
+2026-12-18 13:09 UTC 已随 v0.2.30 上线 `custom-ee56f466`（GitHub run `50299725254`，摘要 `sha256:aa7fb963f6359041c292a232b92296791009e18c8242f9a9099fee70a78c29b4`），将 Fable 5.2 / Mythos 5.2 一并纳入 `enabled`/`disabled`→`adaptive` 自动整流。切换前备份 `/root/sub2api-backups/sub2api-20261218-130517.sql.gz`，304185124 bytes，SHA-256 `fa78fb221588a25185fcf85e210ec520adc224a82b1178c697e6dcac61ed7261`。回滚位 `custom-9b37bc4c`。
 
 
 ## 铁律
@@ -389,6 +391,14 @@ R15 起我们改了 `channel_monitor_v2.go` 的**业务逻辑**,并重写了 `Ch
 - 镜像内 `strings` 读到 `0.2.18`，并含 juyi-float-header、JuyiAntSentry、JuyiSwarmField、ModelStatusCard、jy-count、pointer-events-none fixed。隔离烟测库与生产卷不同；打开监控开关后 24h/3d/7d 桶为 300/900/3600 秒，非法范围 400。迁移 `246_enable_gemini_image_generation_groups.sql` 已记录。临时管理员声明门返回 423，未代为接受。
 - 切换前备份 `/root/sub2api-backups/sub2api-20261024-062948.sql.gz`，300471941 bytes，gzip 与 PostgreSQL dump complete 通过，SHA-256 `a72a3371fbed8446168e5dba93b5c78b2e7299a88cd5d23ece87334a8d04eabc`。切换前 REFUND_PENDING、REFUNDING、pending deductionHeld 与被关闭生图的 gemini/antigravity 分组都是 0。
 - 生产于 2026-10-23 23:47（America/Los_Angeles；UTC 2026-10-24 06:47）切换为 `custom-9b007359`/0.2.18，回滚位 `custom-3d45e8ce`。四容器健康、重启计数 0，公网版本 0.2.18，站名、Logo、品牌句、兑换码外链、home_content 与监控模式保持原值。Logo SHA-256 与源码 `fc96c72ef24385617cde9b086c2ce040703bfa03c1bbb3079cfcb2e53dd82236` 一致。首页与登录页真实浏览器无控制台警告或错误。隔离烟测栈已清理。迁移 246 只把 gemini/antigravity 的生图开关从关改为开，不改表；本次生产没有这样的分组，回滚到 v0.2.17 不需要还原 schema。再往前回到 v0.2.16 时，仍要先收敛在途退款。
+
+**R24(2026-12-18)升级到 v0.2.30，扩展 Claude 5.2 thinking 自动整流并保留全部二开**
+- 精确上游 `v0.2.30`（tag ref `6d6e2ec9b296e036c91f32bcac7a61157e543ec3`）以 `--no-ff` 合入 `custom`，合并提交 `ee56f466a943a4ab1ba78a0ffd27e37b517d4749`。冲突共 3 文件：`.gitignore`（保留双方 docs 白名单）、`frontend/index.html`（保留聚蚁 `/logo.png` 与上游 `/manifest.webmanifest`）、`backend/internal/service/gateway_request.go`（并入上游 Claude Fable/Mythos 5.2 温度/`top_p` 校验，并将 5.2 一并纳入 `enabled`/`disabled`→`adaptive` 自动整流；同步适配上游新测试 `claude_52_pricing_test.go` 与 `gateway_request_haiku55_test.go`）。Dockerfile/Go 对齐 `1.27.5`，前端依赖对齐 `vue-i18n 11.4.25` / `dompurify 3.5.0`。
+- 二开硬审计：原 80 个非 docs 二开文件 0 丢失，仅新增 `claude_52_pricing_test.go` 签名与整流断言适配，共 81 个非 docs 文件；监控 V2 前后端全套文件上游本区间零改动，`case "3d"`、`'3d'`、60 格色带、Teleport 明细窗、`ext:` 外链、AppSidebar 新增 MCP 菜单共存、`allowSelfUpdate=false`、暖色表格与聚蚁品牌动效全部保留。
+- 前端使用 `pnpm@9` frozen-lockfile 安装，定向 Vitest 15 文件 109 用例 + `check:i18n` 3 用例共 112 用例通过，`vue-tsc` 与 Vite 1118 模块构建通过。先补推 `v0.2.19`~`v0.2.30` 共 12 个 tags 再推 `custom`，GitHub run `50299725254` 成功（`version=0.2.30 sha8=ee56f466`），`custom-ee56f466` 与 `v0.2.30-custom` manifest 均为 `sha256:aa7fb963f6359041c292a232b92296791009e18c8242f9a9099fee70a78c29b4`。
+- 镜像二进制 `strings` 确认 `0.2.30` 与 6 处聚蚁标记齐全；隔离烟测独立空库通过 9 项新迁移（`243_ollama_cloud...`、`247`~`252`）、健康检查、登录及监控 V2 的 24h/3d/7d（300/900/3600 秒桶）与非法范围 400 校验，管理员声明门保持 423。
+- 切换前备份 `/root/sub2api-backups/sub2api-20261218-130517.sql.gz`（304185124 bytes，`gzip -t` 与 `PostgreSQL database dump complete` 通过，SHA-256 `fa78fb221588a25185fcf85e210ec520adc224a82b1178c697e6dcac61ed7261`），在途退款为 0。
+- 生产于 UTC 2026-12-18 13:09:10（北京时间 21:09:10）切换为 `custom-ee56f466`/0.2.30，回滚位 `custom-9b37bc4c`。9 项新迁移 1.4 秒内落库，四核心容器 healthy/restarts=0，69 行启动日志 0 严重错误；公开版本 `0.2.30`，6 项品牌/外链/监控设置逐字未变，Logo SHA-256 `fc96c72ef24385617cde9b086c2ce040703bfa03c1bbb3079cfcb2e53dd82236` 与源码一致。真实浏览器验证 `https://vvct.site` 首页与登录页蜂窝、蚁群、蚁径管线、外观菜单及左右双哨兵完整且 0 控制台错误；隔离烟测栈及匿名卷已清理。
 
 ## 设计决策(颜色边界,回答"为什么有些颜色不跟主题")
 
