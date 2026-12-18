@@ -61,7 +61,7 @@ func TestValidateClaude55Request_Haiku55(t *testing.T) {
 }
 
 func TestClaude55EnabledThinkingRewrittenBeforeValidation(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "anthropic/claude-opus-5.5"} {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "anthropic/claude-opus-5.5", "claude-fable-5-2", "claude-mythos-5-2"} {
 		t.Run(model, func(t *testing.T) {
 			body := []byte(`{"model":"` + model + `","max_tokens":16000,"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"enabled","budget_tokens":8000}}`)
 			out, err := validateClaude55Request(body, model)
@@ -96,6 +96,15 @@ func TestClaude55DisabledThinkingRewrittenBeforeValidation(t *testing.T) {
 		out, err := validateClaude55Request(body, "anthropic/claude-opus-5.5")
 		require.NoError(t, err)
 		require.Equal(t, "adaptive", gjson.GetBytes(out, "thinking.type").String())
+	})
+	t.Run("fable and mythos 5.2 disabled becomes adaptive", func(t *testing.T) {
+		for _, model := range []string{"claude-fable-5-2", "claude-mythos-5-2"} {
+			body := []byte(`{"model":"` + model + `","thinking":{"type":"disabled","budget_tokens":1024}}`)
+			out, err := validateClaude55Request(body, model)
+			require.NoError(t, err)
+			require.Equal(t, "adaptive", gjson.GetBytes(out, "thinking.type").String())
+			require.False(t, gjson.GetBytes(out, "thinking.budget_tokens").Exists())
+		}
 	})
 	t.Run("sonnet disabled becomes between_tools", func(t *testing.T) {
 		body := []byte(`{"model":"claude-sonnet-5-5","thinking":{"type":"disabled","budget_tokens":8000,"display":"summarized"}}`)
